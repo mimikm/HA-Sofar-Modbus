@@ -51,12 +51,16 @@ class PassiveNumber(SofarEntity, NumberEntity):
 
 
 class ActionPowerNumber(SofarEntity, RestoreNumber):
-    """Power used by the 'Battery action' select for force charge/discharge (local, not a register)."""
+    """Power used by the 'Battery action' select for force charge/discharge (local, not a register).
+
+    A typed box, not a slider: a new value is sent to the inverter straight away when a
+    Force charge/discharge is running, and a slider would pass through every value on the way.
+    """
 
     _attr_device_class = NumberDeviceClass.POWER
     _attr_native_unit_of_measurement = UnitOfPower.WATT
-    _attr_mode = NumberMode.SLIDER
-    _attr_native_step = 50
+    _attr_mode = NumberMode.BOX
+    _attr_native_step = 10
     _attr_native_min_value = 0
 
     def __init__(self, coordinator) -> None:
@@ -77,8 +81,14 @@ class ActionPowerNumber(SofarEntity, RestoreNumber):
     def native_value(self):
         return self.coordinator.action_power
 
+    @property
+    def extra_state_attributes(self):
+        v = (self.coordinator.data or {}).get("battery_voltage")
+        amps = round(self.coordinator.action_power / v, 1) if v and v >= 1 else None
+        return {"approx_battery_current_a": amps}
+
     async def async_set_native_value(self, value: float) -> None:
-        self.coordinator.action_power = int(value)
+        await self.coordinator.async_set_action_power(int(value))
         self.async_write_ha_state()
 
 

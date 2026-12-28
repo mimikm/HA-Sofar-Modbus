@@ -17,7 +17,9 @@ from .const import (
     CONF_AUTO_TIME_SYNC,
     CONF_BATTERY_CAPACITY,
     CONF_KEEPALIVE,
+    DEFAULT_ACTION_POWER,
     DEFAULT_BATTERY_CAPACITY,
+    PASSIVE_HINT,
     DEFAULT_AUTO_TIME_SYNC,
     TIME_SYNC_THRESHOLD,
     AUTO_DELAY,
@@ -170,6 +172,15 @@ class SofarCoordinator(DataUpdateCoordinator[dict]):
         self.client = client
         self.profile: dict = dict(entry.data.get("profile") or {})
         self.family: str = self.profile.get("family", "modern")
+        # Legacy sub-model: HYD-ES (hybrid, has PV) or ME3000SP (AC storage); decides the state names.
+        self.variant: str | None = None
+        if self.family == "legacy_storage":
+            self.variant = self.profile.get("variant") or (
+                "hyd_es" if self.profile.get("pv_inputs") else "me3000sp")
+            # Safe restart behaviour: the last forced command isn't resumed or re-sent;
+            # Battery action shows unknown until one is chosen again.
+            _LOGGER.info("Sofar %s: battery action unknown after (re)start – not resuming any forced "
+                         "charge/discharge; choose one to start the keep-alive again", self.variant)
         keys = self.profile.get("registers") or DEFAULT_KEYS
         self.blocks, self.block_needs = make_blocks(keys, self.family)
         # Legacy (ME3000SP / HYD-ES): no read-back of the passive command.
@@ -192,7 +203,9 @@ class SofarCoordinator(DataUpdateCoordinator[dict]):
         self.failed_blocks: list[str] = []
         self.small_blocks: set[str] = set()
         self.last_errors: dict[str, str] = {}
-        self.action_power: int = int(self.max_battery_power)
+        # Start low: a 48 V pack at 3000 W is ~60 A, more than many packs allow.
+        self.action_power: int = min(DEFAULT_ACTION_POWER, int(self.max_battery_power))
+        self._legacy_refused_logged = False
         self._last_passive: tuple[int, int, int] | None = None
         self._last_auto_sync: float = 0.0
         # Native slot 1 settings shown as entities (restored by the entities).
@@ -292,7 +305,7 @@ class SofarCoordinator(DataUpdateCoordinator[dict]):
             self.failed_blocks = failed
 
         raw.update(self.info)
-        data = decode(raw, self.family)
+        data = decode(raw, self.family, self.variant)
         if data.get("energy_storage_mode") is not None:
             self._mode_seen = data["energy_storage_mode"]
             self._mode_seen_at = poll_started
@@ -532,6 +545,21 @@ class SofarCoordinator(DataUpdateCoordinator[dict]):
                 self.goal = None
                 await self._save_slots()
 
+    async def async_set_action_power(self, power: int) -> None:
+        """Change Battery action power; re-send a running Force charge/discharge with it."""
+        power = max(0, min(int(power), self.max_battery_power))
+        self.action_power = power
+        if self.slots and self._slot_applied is not None:
+            return  # an HA slot owns the battery and its own power
+        if self.modern:
+            current = (self.data or {}).get("battery_action")
+        else:
+            current = self.legacy_action
+        if current in (ACTION_CHARGE, ACTION_DISCHARGE):
+            target = self.goal["target"] if self.goal and self.goal["action"] == current else None
+            _LOGGER.info("Battery action power changed to %s W: re-sending %s", power, current)
+            await self._execute_action(current, power, target)
+
     # ------------------------------------------------------------------ legacy control
     async def _legacy_command(self, action: str, power: int) -> None:
         """ME3000SP / HYD-ES passive command (FC 0x42). Hold maps to standby."""
@@ -545,7 +573,16 @@ class SofarCoordinator(DataUpdateCoordinator[dict]):
         else:  # Pause / Hold (no discharge): standby is the closest the old protocol has
             reg, value = LEGACY_CMD_STANDBY, LEGACY_STANDBY_VALUE
             action, power = ACTION_PAUSE, 0
-        await self.client.passive_command(reg, value)
+        try:
+            status = await self.client.passive_command(reg, value)
+        except ModbusExceptionResponse as err:
+            raise ModbusError(f"{err}. {PASSIVE_HINT}") from err
+        _LOGGER.debug("Sofar legacy command %s %s W -> status 0x%04X", action, power, status)
+        if status != 0 and not self._legacy_refused_logged:
+            # Meaning of non-zero status isn't documented; most likely "not in passive mode".
+            _LOGGER.warning("Sofar answered %s with status 0x%04X – the command may have been refused. %s",
+                            action, status, PASSIVE_HINT)
+            self._legacy_refused_logged = True
         self.legacy_action, self.legacy_power = action, power
         _LOGGER.info("Sofar legacy command: %s %s W", action, power)
 

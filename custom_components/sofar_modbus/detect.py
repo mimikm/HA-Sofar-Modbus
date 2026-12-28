@@ -185,6 +185,7 @@ def build_profile_legacy(values: dict[int, int]) -> dict:
         model = "ME3000SP type AC storage (legacy protocol)"
     return {
         "family": FAMILY_LEGACY_STORAGE,
+        "variant": "hyd_es" if pv_inputs else "me3000sp",
         "phases": 1,
         "pv_inputs": pv_inputs,
         "battery_inputs": 1,

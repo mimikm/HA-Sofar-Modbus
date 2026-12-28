@@ -221,6 +221,7 @@ LEGACY_REGISTERS: list[Reg] = [
 ]
 del L
 
+# ME3000SP (AC storage). Kept as documented.
 LEGACY_STATES = {
     0: "Waiting",
     1: "Checking charge",
@@ -230,6 +231,28 @@ LEGACY_STATES = {
     5: "EPS",
     6: "Fault",
     7: "Permanent fault",
+}
+
+BATTERY_IDLE_W = 20  # |battery power| at or below this counts as idle
+BATTERY_STATUSES = ["Charging", "Discharging", "Idle"]
+
+# HYD-ES (hybrid) uses the same register but different codes – observed on a live
+# HYD-ES: 1 while starting up, 2 while both charging and discharging, 4 during a grid
+# undervoltage fault. Codes 3 and 5 follow the modern map (not yet observed).
+HYD_ES_STATES = {
+    0: "Waiting",
+    1: "Checking",
+    2: "Normal",
+    3: "EPS",
+    4: "Fault",
+    5: "Permanent fault",
+}
+
+# Legacy fault bits (0x0201-0x0205). Sofar's fault ID = (word - 1) * 16 + bit + 1,
+# which is how the inverter display and manual list them (Fault1 bit1 = ID02).
+LEGACY_FAULT_NAMES = {
+    2: "Grid undervoltage",                       # confirmed on a HYD-ES display
+    52: "Battery/BMS communication lost (probable)",  # seen when BMS CAN stopped; unconfirmed
 }
 
 # Passive commands (non-standard function code 0x42; inverter must be set to
@@ -378,7 +401,7 @@ def _ascii(words: list[int]) -> str:
     return out.replace(b"\x00", b"").decode("ascii", "replace").strip()
 
 
-def decode(raw: dict[int, int], family: str = "modern") -> dict:
+def decode(raw: dict[int, int], family: str = "modern", variant: str | None = None) -> dict:
     """Turn {address: word} into {key: value}. Missing registers -> None."""
     t = table(family)
     data: dict = {}
@@ -410,13 +433,22 @@ def decode(raw: dict[int, int], family: str = "modern") -> dict:
         have_faults = True
         for bit in range(16):
             if word & (1 << bit):
-                faults.append(f"Fault{idx} bit{bit}")
+                if family == "legacy_storage":
+                    fid = (idx - 1) * 16 + bit + 1
+                    name = LEGACY_FAULT_NAMES.get(fid)
+                    raw_text = f"ID{fid:02d} (Fault{idx} bit{bit})"
+                    faults.append(f"{name} – {raw_text}" if name else raw_text)
+                else:
+                    faults.append(f"Fault{idx} bit{bit}")
     data["faults"] = faults if have_faults else None
     data["fault_active"] = bool(faults) if have_faults else None
 
     # Derived
     st = data.get("sys_state")
-    states = LEGACY_STATES if family == "legacy_storage" else SYS_STATES
+    if family == "legacy_storage":
+        states = HYD_ES_STATES if variant == "hyd_es" else LEGACY_STATES
+    else:
+        states = SYS_STATES
     data["sys_state_text"] = states.get(st) if st is not None else None
     m = data.get("energy_storage_mode")
     data["energy_storage_mode_text"] = STORAGE_MODES.get(m) if m is not None else None
@@ -455,6 +487,21 @@ def decode(raw: dict[int, int], family: str = "modern") -> dict:
         data["battery_soc"] = round((s1 + s2) / 2)
     else:
         data["battery_soc"] = s1 if s1 is not None else s2
+    # Battery gone (BMS lost / disconnected): the inverter keeps the last SOC, so a
+    # 0 V reading means the SOC is not real – don't feed it to Predbat or automations.
+    bv = data.get("battery_voltage")
+    data["battery_present"] = None if bv is None else bv >= 1.0
+    if data["battery_present"] is False:
+        data["battery_soc"] = None
+    # Charging / Discharging / Idle from the sign of battery power (+ charge).
+    if b is None:
+        data["battery_status"] = None
+    elif b > BATTERY_IDLE_W:
+        data["battery_status"] = "Charging"
+    elif b < -BATTERY_IDLE_W:
+        data["battery_status"] = "Discharging"
+    else:
+        data["battery_status"] = "Idle"
     data["battery_charge_power"] = None if b is None else max(b, 0)
     data["battery_discharge_power"] = None if b is None else max(-b, 0)
 

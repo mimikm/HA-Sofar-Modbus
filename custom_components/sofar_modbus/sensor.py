@@ -20,7 +20,7 @@ from homeassistant.const import (
 )
 
 from .entity import SofarEntity
-from .registers import LEGACY_STATES, SYS_STATES, table
+from .registers import BATTERY_STATUSES, HYD_ES_STATES, LEGACY_STATES, SYS_STATES, table
 
 M = SensorStateClass.MEASUREMENT
 TI = SensorStateClass.TOTAL_INCREASING
@@ -66,7 +66,10 @@ KINDS: dict[str, dict] = {
 DERIVED: list[tuple[str, str | None, tuple[str, ...], dict]] = [
     ("sys_state_text", None, ("sys_state",),
      dict(device_class=SensorDeviceClass.ENUM,
-          options=list(dict.fromkeys([*SYS_STATES.values(), *LEGACY_STATES.values()])))),
+          options=list(dict.fromkeys([*SYS_STATES.values(), *LEGACY_STATES.values(),
+                                      *HYD_ES_STATES.values()])))),
+    ("battery_status", None, ("battery1_power", "battery_total_power_reg"),
+     dict(device_class=SensorDeviceClass.ENUM, options=BATTERY_STATUSES, icon="mdi:battery-charging")),
     ("pv_power", "power", ("pv1_power", "pv_total_power_reg"), {}),
     ("grid_import_power", "power", ("grid_power",), {}),
     ("grid_export_power", "power", ("grid_power",), {}),

@@ -14,6 +14,9 @@ DEFAULT_PORT = 502
 DEFAULT_SLAVE = 1
 DEFAULT_SCAN_INTERVAL = 10
 DEFAULT_MAX_BATTERY_POWER = 3000
+DEFAULT_ACTION_POWER = 500  # W, initial Battery action power on a new install
+PASSIVE_HINT = ("ME3000SP / HYD-ES only obey battery commands in Passive mode – set it on the inverter: "
+                "Basic Setting > Energy Storage Mode > Passive Mode")
 DEFAULT_KEEPALIVE = False
 DEFAULT_AUTO_TIME_SYNC = False
 DEFAULT_BATTERY_CAPACITY = 0.0  # kWh, 0 = not set

@@ -355,6 +355,9 @@
       },
       "battery_eps_reserve": {
         "name": "Battery reserve (EPS)"
+      },
+      "battery_status": {
+        "name": "Battery status"
       }
     },
     "binary_sensor": {
@@ -483,7 +486,7 @@
     },
     "battery_action": {
       "name": "Battery action",
-      "description": "Force charge, force discharge, pause, hold, or return to self-use.",
+      "description": "Force charge, force discharge, pause, hold, or return to self-use. ME3000SP / HYD-ES: the inverter must be in Passive mode (Basic Setting > Energy Storage Mode > Passive Mode).",
       "fields": {
         "config_entry_id": {
           "name": "Inverter",

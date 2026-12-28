@@ -36,9 +36,13 @@ Tested on hardware: HYD 3680-EP. Other modern models are detected from the inver
 These older inverters use a different register map and a non-standard Modbus command (function code 0x42) for battery control.
 
 * Set the gateway to **transparent mode** and choose **RTU over TCP** in setup. Many gateways in Modbus TCP conversion mode drop function 0x42 – readings work, battery control doesn't.
-* Set the inverter to **Passive mode** on its own display, otherwise it ignores battery commands.
+* Set the inverter to **Passive mode** on its own display – **Basic Setting > Energy Storage Mode > Passive Mode** – otherwise it ignores battery commands. If a command fails, the error and the log say so.
 * You get readings (grid, battery, load, PV on the HYD-ES, energy totals), **Battery action** (Auto, Force charge, Force discharge, Pause) and Home Assistant **charge/discharge slots**. Hold (no discharge) maps to Pause. The forced command is re-sent every poll.
 * Not available on these models: passive set-points, native Timing / Time of use slots, inverter clock, remote on/off.
+* Inverter state names follow the detected model (HYD-ES: Waiting, Checking, Normal, EPS, Fault; ME3000SP: its own charge/discharge states). Faults show Sofar's ID number as on the display, e.g. "Grid undervoltage – ID02".
+* After a Home Assistant restart, Battery action shows unknown and no forced charge/discharge is resumed automatically – choose one again.
+* Battery capacity and stored energy appear once you set **Battery capacity** in the integration's options (these models don't report it).
+* Serial number and firmware aren't read on every HYD-ES yet – a `scan_registers` dump from one helps.
 
 Have one? Please test and report in the [legacy testing issue](https://github.com/mimikm/HA-Sofar-Modbus/issues/1) with a diagnostics download.
 
@@ -84,7 +88,7 @@ Only one Modbus master should poll the inverter's RS485 port. Remove any other i
 
 **Power (W):** PV, PV1, PV2, grid, grid import, grid export, battery, battery charge, battery discharge, house load, inverter AC, EPS.
 
-**Battery:** SOC, SOH, cycles, voltage, current, temperature, reserve (from the inverter's depth of discharge).
+**Battery:** SOC, SOH, cycles, voltage, current, temperature, status (Charging / Discharging / Idle), reserve (from the inverter's depth of discharge). SOC becomes unavailable when the battery reads 0 V (BMS lost or disconnected), so a stale value never reaches Predbat or automations.
 
 **Energy (kWh, Energy-dashboard ready):** PV, house load, grid import, grid export, battery charge, battery discharge – today and lifetime.
 
@@ -96,7 +100,7 @@ Only one Modbus master should poll the inverter's RS485 port. Remove any other i
 |---|---|
 | Energy storage mode | Self use / Time of use / Timing / Passive / Peak shaving |
 | Battery action | Auto (self use), Force charge, Force discharge, Pause battery, Hold (no discharge), Hold (no charge) |
-| Battery action power | Power used by Force charge / Force discharge |
+| Battery action power | Power used by Force charge / Force discharge (typed box, 500 W on a new install). Changing it while a forced charge/discharge runs applies at once; its `approx_battery_current_a` attribute shows the battery current that power means |
 | Passive desired grid power, minimum / maximum battery power | Raw passive-mode set-points |
 | Passive timeout + action | Inverter falls back if it hears nothing for N seconds |
 | Inverter on | Remote on/off (disabled by default) |
@@ -174,7 +178,7 @@ data:
 ## Options
 
 * **Polling interval** – default 10 s.
-* **Maximum battery power** – default 3000 W; caps the action power and sliders.
+* **Maximum battery power** – default 3000 W; caps the action power and sliders. Set it to what your battery allows: on a 48 V pack 3000 W is about 60 A.
 * **Battery capacity** – kWh; enables Battery stored energy and Battery capacity sensors (used by Predbat).
 * **Keep inverter clock in sync** – auto-corrects drift over 30 s, at most once an hour.
 * **Re-send passive set-points every poll** – turn on together with a passive timeout, so the inverter falls back safely if Home Assistant stops. A timeout without this option drops forced/hold commands after the timeout; the integration shows a Repairs warning in that case.
